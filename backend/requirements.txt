@@ -1,0 +1,9 @@
+scapy==2.6.1
+fastapi==0.115.6
+uvicorn[standard]==0.34.0
+websockets==14.1
+pydantic==2.10.3
+numpy==2.2.1
+scipy==1.15.0
+psutil==6.1.1
+netifaces2==0.0.22

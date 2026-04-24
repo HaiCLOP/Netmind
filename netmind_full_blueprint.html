@@ -1,0 +1,123 @@
+
+<h2 class="sr-only">NetMind project full blueprint — phases, tech stack, and timeline</h2>
+<style>
+.phase-card { background: var(--color-background-primary); border: 0.5px solid var(--color-border-tertiary); border-radius: var(--border-radius-lg); padding: 1rem 1.25rem; margin-bottom: 12px; }
+.phase-header { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.phase-badge { font-size: 11px; font-weight: 500; padding: 3px 10px; border-radius: var(--border-radius-md); white-space: nowrap; }
+.phase-title { font-size: 15px; font-weight: 500; color: var(--color-text-primary); margin: 0; }
+.phase-sub { font-size: 12px; color: var(--color-text-secondary); margin: 0; }
+.task-row { display: flex; align-items: flex-start; gap: 8px; padding: 5px 0; border-top: 0.5px solid var(--color-border-tertiary); font-size: 13px; color: var(--color-text-secondary); }
+.task-label { color: var(--color-text-primary); font-size: 13px; flex: 1; }
+.tech-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; margin: 12px 0; }
+.tech-pill { background: var(--color-background-secondary); border-radius: var(--border-radius-md); padding: 8px 12px; font-size: 12px; color: var(--color-text-secondary); }
+.tech-pill strong { display: block; font-size: 13px; font-weight: 500; color: var(--color-text-primary); margin-bottom: 2px; }
+.stat-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+.stat-card { background: var(--color-background-secondary); border-radius: var(--border-radius-md); padding: 12px; text-align: center; }
+.stat-num { font-size: 22px; font-weight: 500; color: var(--color-text-primary); }
+.stat-lbl { font-size: 11px; color: var(--color-text-secondary); margin-top: 2px; }
+.paper-box { background: var(--color-background-info); border: 0.5px solid var(--color-border-info); border-radius: var(--border-radius-lg); padding: 1rem 1.25rem; margin-top: 12px; }
+.tag { display: inline-block; font-size: 11px; padding: 2px 8px; border-radius: var(--border-radius-md); margin-right: 4px; margin-bottom: 4px; }
+</style>
+
+<div style="margin-bottom: 16px;">
+  <p style="font-size: 13px; font-weight: 500; color: var(--color-text-secondary); margin: 0 0 4px;">Project codename</p>
+  <p style="font-size: 22px; font-weight: 500; color: var(--color-text-primary); margin: 0;">NetMind</p>
+  <p style="font-size: 13px; color: var(--color-text-secondary); margin: 4px 0 0;">Zero-assumption real-time network personality modeling using online learning</p>
+</div>
+
+<div class="stat-grid">
+  <div class="stat-card"><div class="stat-num">~6</div><div class="stat-lbl">months total</div></div>
+  <div class="stat-card"><div class="stat-num">1-2h</div><div class="stat-lbl">per day</div></div>
+  <div class="stat-card"><div class="stat-num">4</div><div class="stat-lbl">build phases</div></div>
+  <div class="stat-card"><div class="stat-num">1</div><div class="stat-lbl">paper target</div></div>
+</div>
+
+<div class="phase-card">
+  <div class="phase-header">
+    <span class="phase-badge" style="background: var(--color-background-secondary); color: var(--color-text-secondary);">Phase 1 — weeks 1-4</span>
+    <div>
+      <p class="phase-title">Data foundation</p>
+      <p class="phase-sub">Capture and understand real traffic</p>
+    </div>
+  </div>
+  <div class="task-row"><span class="task-label">Capture live traffic from your own network using Scapy or tshark</span></div>
+  <div class="task-row"><span class="task-label">Extract 15-20 behavioral features per device — timing, burst patterns, destination entropy, silence gaps</span></div>
+  <div class="task-row"><span class="task-label">Build a streaming feature pipeline that works in real time, not batch</span></div>
+  <div class="task-row"><span class="task-label">Visualize raw device timelines — your first "wow" moment comes here</span></div>
+  <div style="margin-top:10px; font-size:12px; color: var(--color-text-secondary);">Deliverable: a live device behavioral dashboard. Already impressive on its own.</div>
+</div>
+
+<div class="phase-card">
+  <div class="phase-header">
+    <span class="phase-badge" style="background: var(--color-background-info); color: var(--color-text-info);">Phase 2 — weeks 5-10</span>
+    <div>
+      <p class="phase-title">Online learning core</p>
+      <p class="phase-sub">The AI that never stops learning</p>
+    </div>
+  </div>
+  <div class="task-row"><span class="task-label">Implement incremental Gaussian mixture models per device — baseline builds itself from scratch</span></div>
+  <div class="task-row"><span class="task-label">Add River library for true online learning — model updates with every new packet, no retraining</span></div>
+  <div class="task-row"><span class="task-label">Build anomaly scoring that adapts — early scores are noisy, model gets sharper over time</span></div>
+  <div class="task-row"><span class="task-label">This is your novel contribution — document everything, every design decision is paper material</span></div>
+  <div style="margin-top:10px; font-size:12px; color: var(--color-text-secondary);">Deliverable: AI that goes from zero knowledge to confident anomaly detection within minutes on any new network.</div>
+</div>
+
+<div class="phase-card">
+  <div class="phase-header">
+    <span class="phase-badge" style="background: var(--color-background-warning); color: var(--color-text-warning);">Phase 3 — weeks 11-16</span>
+    <div>
+      <p class="phase-title">Human-language explainer</p>
+      <p class="phase-sub">AI explains itself in plain English</p>
+    </div>
+  </div>
+  <div class="task-row"><span class="task-label">Use SHAP to identify which features drove each anomaly flag</span></div>
+  <div class="task-row"><span class="task-label">Build a template engine that converts feature importance into readable sentences</span></div>
+  <div class="task-row"><span class="task-label">"Device .104 normally contacts 3 destinations at night. Tonight it contacted 47." — that's the output</span></div>
+  <div class="task-row"><span class="task-label">Evaluate explanation quality — does it actually help a non-expert understand the threat?</span></div>
+  <div style="margin-top:10px; font-size:12px; color: var(--color-text-secondary);">Deliverable: Every anomaly flag comes with a human-readable reason. Zero jargon, zero scores.</div>
+</div>
+
+<div class="phase-card">
+  <div class="phase-header">
+    <span class="phase-badge" style="background: var(--color-background-success); color: var(--color-text-success);">Phase 4 — weeks 17-24</span>
+    <div>
+      <p class="phase-title">Visualization + polish</p>
+      <p class="phase-sub">The jaw-drop layer</p>
+    </div>
+  </div>
+  <div class="task-row"><span class="task-label">D3.js force-directed graph — devices as nodes, traffic as edges, anomaly = node pulse red</span></div>
+  <div class="task-row"><span class="task-label">Live "learning progress" indicator per device — shows model confidence building in real time</span></div>
+  <div class="task-row"><span class="task-label">Side panel: AI thought stream — plain English explanations appearing as events happen</span></div>
+  <div class="task-row"><span class="task-label">Record a 2-min demo video. This is what recruiters and reviewers will actually watch.</span></div>
+  <div style="margin-top:10px; font-size:12px; color: var(--color-text-secondary);">Deliverable: A live interactive dashboard that looks like nothing else in any portfolio.</div>
+</div>
+
+<p style="font-size: 14px; font-weight: 500; color: var(--color-text-primary); margin: 16px 0 8px;">Tech stack</p>
+<div class="tech-grid">
+  <div class="tech-pill"><strong>Scapy / tshark</strong>Live packet capture</div>
+  <div class="tech-pill"><strong>River</strong>Online ML library</div>
+  <div class="tech-pill"><strong>scikit-learn</strong>Baseline models</div>
+  <div class="tech-pill"><strong>SHAP</strong>Explainability</div>
+  <div class="tech-pill"><strong>D3.js</strong>Network visualization</div>
+  <div class="tech-pill"><strong>FastAPI</strong>Python backend</div>
+  <div class="tech-pill"><strong>WebSockets</strong>Live data stream</div>
+  <div class="tech-pill"><strong>React</strong>Frontend dashboard</div>
+</div>
+
+<div class="paper-box">
+  <p style="font-size: 13px; font-weight: 500; color: var(--color-text-info); margin: 0 0 6px;">Research paper angle</p>
+  <p style="font-size: 13px; color: var(--color-text-info); margin: 0 0 8px;">"Zero-assumption network anomaly detection via per-device online behavioral modeling with natural language explanation"</p>
+  <div>
+    <span class="tag" style="background: var(--color-background-info); color: var(--color-text-info);">IEEE S&P</span>
+    <span class="tag" style="background: var(--color-background-info); color: var(--color-text-info);">NDSS</span>
+    <span class="tag" style="background: var(--color-background-info); color: var(--color-text-info);">arXiv preprint</span>
+    <span class="tag" style="background: var(--color-background-info); color: var(--color-text-info);">ACM CCS</span>
+  </div>
+  <p style="font-size: 12px; color: var(--color-text-info); margin: 8px 0 0;">Start writing from week 1. Document design decisions as you make them. Paper writes itself if you journal the build.</p>
+</div>
+
+<div style="margin-top: 16px; display: flex; gap: 8px; flex-wrap: wrap;">
+  <button onclick="sendPrompt('Walk me through Phase 1 in detail — what exactly do I build first?')">Start Phase 1 ↗</button>
+  <button onclick="sendPrompt('Explain how River library works for online learning')">How River works ↗</button>
+  <button onclick="sendPrompt('Help me write the research paper outline for NetMind')">Paper outline ↗</button>
+</div>
