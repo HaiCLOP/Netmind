@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sys
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, WebSocket
@@ -47,6 +46,7 @@ async def lifespan(app: FastAPI):
 
     local_ip = get_local_ip()
     store.set_local_ip(local_ip)
+    store.set_capture_status(False)
     logger.info(f"Local IP detected: {local_ip}")
 
     # Start packet capture
@@ -57,6 +57,7 @@ async def lifespan(app: FastAPI):
 
     try:
         sniffer.start()
+        store.set_capture_status(True, sniffer.interface)
         logger.info("=" * 60)
         logger.info("  NetMind — Live Network Intelligence")
         logger.info(f"  Capturing on: {sniffer.interface}")
@@ -64,13 +65,15 @@ async def lifespan(app: FastAPI):
         logger.info(f"  WebSocket: ws://localhost:8000/ws")
         logger.info("=" * 60)
     except PermissionError:
+        store.set_capture_status(False)
         logger.error(
             "Permission denied! Packet capture requires admin privileges.\n"
             "Run with: python -m uvicorn main:app --host 0.0.0.0 --port 8000\n"
             "as Administrator (Windows) or with sudo (Linux/Mac)"
         )
-        sys.exit(1)
+        logger.info("Starting in API-only mode (capture unavailable without admin privileges)")
     except Exception as e:
+        store.set_capture_status(False)
         logger.error(f"Failed to start capture: {e}")
         logger.info("Starting in API-only mode (no live capture)")
 
@@ -91,6 +94,7 @@ async def lifespan(app: FastAPI):
     task.cancel()
     if sniffer and sniffer.is_running:
         sniffer.stop()
+    store.set_capture_status(False)
     logger.info("NetMind shutdown complete")
 
 

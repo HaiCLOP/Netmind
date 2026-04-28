@@ -18,6 +18,7 @@ interface Node extends d3.SimulationNodeDatum {
   packetRate: number;
   confidence: number;
   totalPackets: number;
+  anomalyScore: number;
 }
 
 interface Link extends d3.SimulationLinkDatum<Node> {
@@ -43,6 +44,7 @@ export default function NetworkGraph({
   const linksRef = useRef<Link[]>([]);
   const hoveredRef = useRef<string | null>(null);
   const animFrameRef = useRef<number>(0);
+  const timeRef = useRef<number>(0);
 
   // Resize canvas to container
   const resizeCanvas = useCallback(() => {
@@ -74,6 +76,7 @@ export default function NetworkGraph({
     const rect = container.getBoundingClientRect();
     const width = rect.width;
     const height = rect.height;
+    const PADDING = 40; // Keep nodes this far from edges
 
     // Build nodes — preserve positions from previous tick
     const existingPositions = new Map(
@@ -88,8 +91,9 @@ export default function NetworkGraph({
         packetRate: d.features.packet_rate,
         confidence: d.confidence,
         totalPackets: d.total_packets,
-        x: existing?.x ?? width / 2 + (Math.random() - 0.5) * 200,
-        y: existing?.y ?? height / 2 + (Math.random() - 0.5) * 200,
+        anomalyScore: d.anomaly_score ?? 0,
+        x: existing?.x ?? width / 2 + (Math.random() - 0.5) * Math.min(200, width * 0.4),
+        y: existing?.y ?? height / 2 + (Math.random() - 0.5) * Math.min(200, height * 0.4),
       };
     });
 
@@ -111,36 +115,45 @@ export default function NetworkGraph({
       simulationRef.current.stop();
     }
 
+    // Scale forces based on node count — less repulsion for dense graphs
+    const nodeCount = nodes.length;
+    const chargeStrength = Math.max(-150, -300 + nodeCount * 3);
+    const linkDistance = Math.max(60, 120 - nodeCount * 1.5);
+
     const sim = d3
       .forceSimulation<Node>(nodes)
       .force(
         "link",
-        d3.forceLink<Node, Link>(links).id((d) => d.id).distance(120).strength(0.3)
+        d3.forceLink<Node, Link>(links).id((d) => d.id).distance(linkDistance).strength(0.4)
       )
-      .force("charge", d3.forceManyBody().strength(-250))
-      .force("center", d3.forceCenter(width / 2, height / 2))
-      .force("collision", d3.forceCollide().radius(30))
-      .alphaDecay(0.02)
-      .velocityDecay(0.4);
+      .force("charge", d3.forceManyBody().strength(chargeStrength))
+      .force("center", d3.forceCenter(width / 2, height / 2).strength(0.1))
+      .force("collision", d3.forceCollide().radius(25))
+      // Soft boundary forces to keep nodes inside the canvas
+      .force("boundX", d3.forceX(width / 2).strength(0.05))
+      .force("boundY", d3.forceY(height / 2).strength(0.05))
+      .alphaDecay(0.03)
+      .velocityDecay(0.5);
+
+    // Clamp positions on every tick so nothing escapes
+    sim.on("tick", () => {
+      for (const node of nodes) {
+        if (node.x !== undefined) node.x = Math.max(PADDING, Math.min(width - PADDING, node.x));
+        if (node.y !== undefined) node.y = Math.max(PADDING, Math.min(height - PADDING, node.y));
+      }
+    });
 
     simulationRef.current = sim;
 
-    // Render loop
+    // Render loop with animation time
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
     const render = () => {
-      ctx.clearRect(0, 0, width, height);
+      timeRef.current += 0.016; // ~60fps
+      const t = timeRef.current;
 
-      // Background radial gradient
-      const bgGrad = ctx.createRadialGradient(
-        width / 2, height * 0.4, 0,
-        width / 2, height * 0.4, width * 0.5
-      );
-      bgGrad.addColorStop(0, "rgba(0, 30, 60, 0.15)");
-      bgGrad.addColorStop(1, "transparent");
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, width, height);
+      ctx.clearRect(0, 0, width, height);
 
       // Draw edges
       for (const link of linksRef.current) {
@@ -161,43 +174,78 @@ export default function NetworkGraph({
         if (!node.x || !node.y) continue;
 
         const isHovered = hoveredRef.current === node.id;
+        const isAnomaly = node.status === "anomaly";
         const color = STATUS_COLORS[node.status] || STATUS_COLORS.normal;
         const baseRadius = Math.max(6, Math.min(16, 6 + Math.log2(node.totalPackets + 1)));
         const radius = isHovered ? baseRadius + 3 : baseRadius;
 
-        // Glow
-        const glowRadius = radius * 3;
-        const glow = ctx.createRadialGradient(
-          node.x, node.y, 0,
-          node.x, node.y, glowRadius
-        );
-        const glowAlpha = node.status === "anomaly" ? 0.2 : 0.08;
-        glow.addColorStop(0, color.replace(")", `, ${glowAlpha})`).replace("rgb", "rgba"));
-        glow.addColorStop(1, "transparent");
-        ctx.fillStyle = glow;
-        ctx.fillRect(node.x - glowRadius, node.y - glowRadius, glowRadius * 2, glowRadius * 2);
+        // Pulsing glow for anomaly nodes
+        if (isAnomaly) {
+          const pulsePhase = Math.sin(t * 3) * 0.5 + 0.5; // 0-1 oscillation
+          const pulseRadius = radius * (3 + pulsePhase * 2);
+          const glow = ctx.createRadialGradient(
+            node.x, node.y, 0,
+            node.x, node.y, pulseRadius
+          );
+          glow.addColorStop(0, `rgba(248, 113, 113, ${0.15 + pulsePhase * 0.1})`);
+          glow.addColorStop(0.5, `rgba(248, 113, 113, ${0.05 + pulsePhase * 0.05})`);
+          glow.addColorStop(1, "transparent");
+          ctx.fillStyle = glow;
+          ctx.fillRect(
+            node.x - pulseRadius, node.y - pulseRadius,
+            pulseRadius * 2, pulseRadius * 2
+          );
+
+          // Outer pulse ring
+          const ringRadius = radius + 4 + pulsePhase * 8;
+          ctx.beginPath();
+          ctx.arc(node.x, node.y, ringRadius, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(248, 113, 113, ${0.3 * (1 - pulsePhase)})`;
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else {
+          // Normal glow
+          const glowRadius = radius * 3;
+          const glow = ctx.createRadialGradient(
+            node.x, node.y, 0,
+            node.x, node.y, glowRadius
+          );
+          glow.addColorStop(0, `${color}15`);
+          glow.addColorStop(1, "transparent");
+          ctx.fillStyle = glow;
+          ctx.fillRect(
+            node.x - glowRadius, node.y - glowRadius,
+            glowRadius * 2, glowRadius * 2
+          );
+        }
 
         // Node circle
         ctx.beginPath();
         ctx.arc(node.x, node.y, radius, 0, Math.PI * 2);
         ctx.fillStyle = color;
-        ctx.globalAlpha = isHovered ? 1 : 0.85;
+        ctx.globalAlpha = isHovered ? 1 : isAnomaly ? 0.9 : 0.85;
         ctx.fill();
         ctx.globalAlpha = 1;
 
         // Node border
         ctx.beginPath();
         ctx.arc(node.x, node.y, radius + 1, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(255, 255, 255, ${isHovered ? 0.2 : 0.06})`;
+        ctx.strokeStyle = `rgba(255, 255, 255, ${isHovered ? 0.3 : 0.06})`;
         ctx.lineWidth = 1;
         ctx.stroke();
 
-        // Label on hover
+        // Label on hover — now includes anomaly score
         if (isHovered) {
           ctx.font = "500 11px 'JetBrains Mono', monospace";
-          ctx.fillStyle = "rgba(255, 255, 255, 0.87)";
+          ctx.fillStyle = "rgba(255, 255, 255, 0.9)";
           ctx.textAlign = "center";
-          ctx.fillText(node.id, node.x, node.y - radius - 10);
+          ctx.fillText(node.id, node.x, node.y - radius - 16);
+
+          // Show ML score and confidence
+          ctx.font = "400 9px 'JetBrains Mono', monospace";
+          ctx.fillStyle = isAnomaly ? "#F87171" : "#888";
+          const scoreText = `ML: ${(node.anomalyScore * 100).toFixed(0)}% | Conf: ${node.confidence.toFixed(0)}%`;
+          ctx.fillText(scoreText, node.x, node.y - radius - 6);
         }
       }
 
@@ -275,18 +323,6 @@ export default function NetworkGraph({
   return (
     <div ref={containerRef} style={styles.container}>
       <canvas ref={canvasRef} style={styles.canvas} />
-
-      {/* Overlay info */}
-      <div style={styles.overlay}>
-        <span className="caption">
-          <span style={{ color: "var(--mint)" }}>●</span>{" "}
-          {devices.filter((d) => d.status === "normal").length} ACTIVE
-        </span>
-        <span className="caption" style={{ marginLeft: "16px" }}>
-          <span style={{ color: "var(--coral)" }}>●</span>{" "}
-          {devices.filter((d) => d.status === "anomaly").length} ANOMALIES
-        </span>
-      </div>
     </div>
   );
 }
@@ -297,21 +333,12 @@ const styles: Record<string, React.CSSProperties> = {
     width: "100%",
     height: "100%",
     minHeight: "400px",
-    borderRadius: "20px",
     overflow: "hidden",
-    background: "var(--surface-1)",
-    border: "1px solid var(--border-glass)",
+    background: "transparent",
   },
   canvas: {
     display: "block",
     width: "100%",
     height: "100%",
-  },
-  overlay: {
-    position: "absolute",
-    top: "16px",
-    left: "20px",
-    display: "flex",
-    alignItems: "center",
   },
 };

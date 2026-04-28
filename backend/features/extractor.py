@@ -5,8 +5,6 @@ All features are computed from actual captured traffic — no simulation.
 """
 
 from __future__ import annotations
-
-import math
 from collections import Counter
 from typing import Optional
 
@@ -117,6 +115,7 @@ def extract_features(
     packets: list[ParsedPacket],
     window_seconds: float = 60.0,
     first_seen: Optional[float] = None,
+    analysis_timestamp: Optional[float] = None,
 ) -> DeviceFeatures:
     """
     Compute all 18 behavioral features for a single device.
@@ -136,14 +135,24 @@ def extract_features(
     # ── Basic packet statistics ─────────────────────────────────
     sizes = np.array([p.size for p in packets])
     timestamps = [p.timestamp for p in packets]
-    now = max(timestamps) if timestamps else 0.0
+    now = analysis_timestamp if analysis_timestamp is not None else max(timestamps)
+    observed_window = max(1.0, min(window_seconds, now - min(timestamps)))
+
+    outbound_packets = [p for p in packets if p.src_ip == device_ip]
+    inbound_packets = [p for p in packets if p.dst_ip == device_ip]
+    remote_ips = [p.dst_ip for p in outbound_packets] + [p.src_ip for p in inbound_packets]
+    remote_ports = [
+        p.dst_port for p in outbound_packets if p.dst_port is not None
+    ] + [
+        p.src_port for p in inbound_packets if p.src_port is not None
+    ]
 
     # 1. Packet rate (packets per second)
-    packet_rate = len(packets) / window_seconds if window_seconds > 0 else 0.0
+    packet_rate = len(packets) / observed_window if observed_window > 0 else 0.0
 
     # 2. Byte rate (bytes per second)
     total_bytes = int(np.sum(sizes))
-    byte_rate = total_bytes / window_seconds if window_seconds > 0 else 0.0
+    byte_rate = total_bytes / observed_window if observed_window > 0 else 0.0
 
     # 3. Average packet size
     avg_packet_size = float(np.mean(sizes))
@@ -152,16 +161,11 @@ def extract_features(
     packet_size_std = float(np.std(sizes)) if len(sizes) > 1 else 0.0
 
     # ── Destination analysis ────────────────────────────────────
-    dst_ips = [p.dst_ip for p in packets if p.dst_ip != device_ip]
-    src_ips_to_device = [p.src_ip for p in packets if p.dst_ip == device_ip]
-    all_remote_ips = dst_ips + src_ips_to_device
-
     # 5. Destination entropy (Shannon entropy of destination IPs)
-    destination_entropy = shannon_entropy(dst_ips)
+    destination_entropy = shannon_entropy(remote_ips)
 
     # 6. Port diversity (unique destination ports)
-    dst_ports = [p.dst_port for p in packets if p.dst_port is not None]
-    port_diversity = len(set(dst_ports))
+    port_diversity = len(set(remote_ports))
 
     # ── Protocol distribution ───────────────────────────────────
     # 7. Protocol distribution (ratio per protocol)
@@ -193,22 +197,24 @@ def extract_features(
 
     # ── Destination & DNS analysis ──────────────────────────────
     # 14. Unique destinations
-    unique_destinations = len(set(dst_ips))
+    unique_destinations = len(set(remote_ips))
 
     # 15. DNS query rate (DNS packets per minute)
-    dns_packets = [p for p in packets if p.protocol == Protocol.DNS]
-    dns_query_rate = (len(dns_packets) / window_seconds) * 60 if window_seconds > 0 else 0.0
+    dns_packets = [
+        p for p in outbound_packets
+        if p.protocol == Protocol.DNS and p.dns_query
+    ]
+    dns_query_rate = (len(dns_packets) / observed_window) * 60 if observed_window > 0 else 0.0
 
     # ── Connection metadata ─────────────────────────────────────
     # 16. Connection duration (time since first seen)
     if first_seen and now > 0:
-        connection_duration = now - first_seen
+        connection_duration = max(0.0, now - first_seen)
     else:
         connection_duration = (max(timestamps) - min(timestamps)) if len(timestamps) > 1 else 0.0
 
     # 17. Outbound ratio (packets sent vs total)
-    outbound = [p for p in packets if p.src_ip == device_ip]
-    outbound_ratio = len(outbound) / total_packets if total_packets > 0 else 0.0
+    outbound_ratio = len(outbound_packets) / total_packets if total_packets > 0 else 0.0
 
     # 18. TCP flag anomaly score
     flag_anomaly_score = count_rare_tcp_flags(packets)

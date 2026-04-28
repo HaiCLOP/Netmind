@@ -6,6 +6,7 @@ All data flowing through the system is typed and validated.
 from __future__ import annotations
 
 import time
+import uuid
 from enum import Enum
 from typing import Optional
 
@@ -73,17 +74,31 @@ class DeviceProfile(BaseModel):
     features: DeviceFeatures = Field(default_factory=DeviceFeatures)
     status: DeviceStatus = DeviceStatus.NORMAL
     confidence: float = 0.0  # How confident the model is in this device's baseline (0-100)
+    anomaly_score: float = 0.0  # Current ML anomaly score (0-1)
     feature_history: list[dict] = Field(default_factory=list, description="Recent feature snapshots for sparklines")
+
+
+class FeatureContribution(BaseModel):
+    """A single feature's contribution to an anomaly detection."""
+    feature: str
+    label: str  # Human-readable name
+    current: float
+    baseline: float
+    deviation_pct: float  # How much it deviated from baseline (%)
+    unit: str = ""
 
 
 class DeviceEvent(BaseModel):
     """An insight or anomaly event for the thought stream."""
+    id: str = Field(default_factory=lambda: str(uuid.uuid4())[:12])
     timestamp: float = Field(default_factory=time.time)
     device_ip: str
     event_type: str  # "anomaly", "learning", "status", "info"
     severity: str = "info"  # "info", "warning", "critical"
     title: str
     description: str
+    explanation: Optional[str] = None  # Phase 3: Human-language explanation
+    feature_contributions: list[FeatureContribution] = Field(default_factory=list)
     feature_name: Optional[str] = None
     feature_value: Optional[float] = None
     baseline_value: Optional[float] = None

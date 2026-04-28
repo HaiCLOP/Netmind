@@ -2,8 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { NetworkSnapshot } from "@/lib/types";
-
-const WS_URL = process.env.NEXT_PUBLIC_WS_URL || "ws://localhost:8000/ws";
+import { getWebSocketUrl } from "@/lib/utils";
 const RECONNECT_BASE_DELAY = 1000;
 const RECONNECT_MAX_DELAY = 30000;
 
@@ -41,7 +40,8 @@ export function useWebSocket(): UseWebSocketReturn {
     setError(null);
 
     try {
-      const ws = new WebSocket(WS_URL);
+      const wsUrl = getWebSocketUrl();
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -64,7 +64,7 @@ export function useWebSocket(): UseWebSocketReturn {
       ws.onerror = () => {
         if (!mountedRef.current) return;
         setStatus("error");
-        setError("WebSocket connection error");
+        setError(`WebSocket connection error (${wsUrl})`);
       };
 
       ws.onclose = () => {

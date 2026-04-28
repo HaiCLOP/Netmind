@@ -6,9 +6,7 @@ Broadcasts NetworkSnapshot to all connected clients every 2 seconds.
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
-from typing import Optional
 
 from fastapi import WebSocket, WebSocketDisconnect
 
@@ -64,15 +62,11 @@ async def websocket_endpoint(websocket: WebSocket, store: DeviceStore) -> None:
 
     try:
         while True:
-            # Compute features for all devices
-            store.compute_all_features()
-
             # Get the current network snapshot
             snapshot = store.get_snapshot()
 
-            # Serialize and broadcast
-            data = snapshot.model_dump_json()
-            await websocket.send_text(data)
+            # Serialize and send the current snapshot.
+            await websocket.send_text(snapshot.model_dump_json())
 
             # Wait before next update
             await asyncio.sleep(2)

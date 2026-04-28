@@ -9,10 +9,11 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from collections import defaultdict, deque
+from collections import deque
 from typing import Optional
 
 from features.extractor import extract_features
+from features.explainer import compute_contributions, generate_explanation
 from features.models import (
     CaptureStats,
     DeviceEvent,
@@ -44,6 +45,13 @@ INITIAL_THRESHOLDS = {
 }
 
 
+try:
+    from river import anomaly
+    from river import preprocessing
+except ImportError:  # Phase 1 must still boot without Phase 2 dependencies.
+    anomaly = None
+    preprocessing = None
+
 class DeviceState:
     """Internal state tracking for a single device."""
 
@@ -60,6 +68,28 @@ class DeviceState:
         # Running feature baselines (exponential moving averages)
         self._baseline: dict[str, float] = {}
         self._baseline_count: int = 0
+        self._last_feature_total_packets: int = 0
+        self._features_updated: bool = False
+        self._learning_event_emitted: bool = False
+
+        # Online Machine Learning Model (Phase 2)
+        self.ml_enabled = anomaly is not None and preprocessing is not None
+        self.scaler = (
+            preprocessing.StandardScaler()
+            if self.ml_enabled
+            else None
+        )
+        self.anomaly_detector = (
+            anomaly.HalfSpaceTrees(
+                n_trees=25,
+                height=15,
+                window_size=250,
+                seed=42,
+            )
+            if self.ml_enabled
+            else None
+        )
+        self.anomaly_score: float = 0.0
 
         # Feature history for sparklines
         self.feature_history: list[dict] = []
@@ -78,32 +108,37 @@ class DeviceState:
 
         # Try to extract hostname from DNS queries
         if packet.dns_query and not self.hostname:
-            # First DNS query gives us a hint about the device
             pass
 
-    def compute_features(self) -> DeviceFeatures:
-        """Compute features from the current packet window."""
+    def compute_features(self) -> bool:
+        """Compute features from the current packet window when new traffic arrives."""
         now = time.time()
-        # Get packets within the feature window
+        self._features_updated = False
+
+        if self.total_packets == self._last_feature_total_packets:
+            return False
+
         window_packets = [
             p for p in self.packets
             if now - p.timestamp <= FEATURE_WINDOW
         ]
+
+        if not window_packets:
+            return False
 
         self.current_features = extract_features(
             device_ip=self.ip,
             packets=window_packets,
             window_seconds=FEATURE_WINDOW,
             first_seen=self.first_seen,
+            analysis_timestamp=now,
         )
 
-        # Update baseline with exponential moving average
+        # Update baseline and ML model
         self._update_baseline(self.current_features)
 
-        # Update confidence (grows with more data, max 100)
-        data_duration = now - self.first_seen
-        # Confidence ramps up over 10 minutes of observation
-        self.confidence = min(100.0, (data_duration / 600.0) * 100.0)
+        # Confidence maps to the number of samples the ML model has processed (maxes out around 250)
+        self.confidence = min(100.0, (self._baseline_count / 250.0) * 100.0)
 
         # Store feature snapshot for history
         snapshot = {
@@ -119,14 +154,18 @@ class DeviceState:
         if len(self.feature_history) > MAX_FEATURE_HISTORY:
             self.feature_history = self.feature_history[-MAX_FEATURE_HISTORY:]
 
-        return self.current_features
+        self._last_feature_total_packets = self.total_packets
+        self._features_updated = True
+        return True
 
     def _update_baseline(self, features: DeviceFeatures) -> None:
-        """Update the running baseline using exponential moving average."""
+        """Update the running baseline (EMA) and train the online ML model."""
         alpha = 0.1  # Smoothing factor
         self._baseline_count += 1
 
         feature_dict = features.model_dump()
+        
+        # 1. Update EMA
         for key, value in feature_dict.items():
             if isinstance(value, (int, float)):
                 if key not in self._baseline:
@@ -136,110 +175,80 @@ class DeviceState:
                         alpha * float(value) + (1 - alpha) * self._baseline[key]
                     )
 
+        # 2. Online Machine Learning (River)
+        x = {
+            k: float(v) 
+            for k, v in feature_dict.items() 
+            if isinstance(v, (int, float))
+        }
+        
+        if self.ml_enabled and x and self.scaler is not None and self.anomaly_detector is not None:
+            try:
+                # Scale features
+                x_scaled = self.scaler.learn_one(x).transform_one(x)
+                
+                # Train model
+                self.anomaly_detector.learn_one(x_scaled)
+                
+                # Score current vector
+                self.anomaly_score = self.anomaly_detector.score_one(x_scaled)
+            except Exception as e:
+                logger.error(f"ML update failed for {self.ip}: {e}")
+
     def check_anomalies(self) -> list[DeviceEvent]:
         """
-        Check current features against baselines and thresholds.
-        Generates real DeviceEvent objects when anomalies are detected.
+        Check current features using the River Machine Learning model.
+        Generates DeviceEvent objects with human-language explanations (Phase 3).
         """
         events = []
         features = self.current_features
         now = time.time()
 
-        # Only check after we have some baseline data
-        if self._baseline_count < 5:
+        if not self._features_updated:
             return events
 
-        # Check destination entropy
-        baseline_entropy = self._baseline.get("destination_entropy", 0)
-        if (
-            features.destination_entropy > INITIAL_THRESHOLDS["destination_entropy"]
-            and baseline_entropy > 0
-            and features.destination_entropy > baseline_entropy * 2.5
-        ):
+        if not self.ml_enabled:
+            return events
+
+        # Wait for model to mature (at least 15 feature windows)
+        if self._baseline_count < 15:
+            return events
+
+        # If the ML model flags an anomaly
+        if self.anomaly_score > 0.70:
+            severity = "critical" if self.anomaly_score > 0.85 else "warning"
+
+            # Phase 3: Compute feature contributions and generate explanation
+            contributions = compute_contributions(features, self._baseline)
+            explanation = generate_explanation(
+                contributions=contributions,
+                device_ip=self.ip,
+                anomaly_score=self.anomaly_score,
+                baseline_count=self._baseline_count,
+            )
+
+            # Determine primary deviating feature for legacy fields
+            primary_feature = contributions[0].feature if contributions else "unknown"
+            primary_value = contributions[0].current if contributions else 0.0
+            primary_baseline = contributions[0].baseline if contributions else 0.0
+
             events.append(DeviceEvent(
                 timestamp=now,
                 device_ip=self.ip,
                 event_type="anomaly",
-                severity="critical",
-                title=f"Unusual destination diversity on .{self.ip.split('.')[-1]}",
-                description=(
-                    f"Device contacted {features.unique_destinations} unique destinations "
-                    f"(baseline: {int(self._baseline.get('unique_destinations', 0))}). "
-                    f"Entropy: {features.destination_entropy:.2f} "
-                    f"(baseline: {baseline_entropy:.2f})."
-                ),
-                feature_name="destination_entropy",
-                feature_value=features.destination_entropy,
-                baseline_value=baseline_entropy,
+                severity=severity,
+                title=f"ML Anomaly on .{self.ip.split('.')[-1]} — Score {self.anomaly_score:.2f}",
+                description=explanation,
+                explanation=explanation,
+                feature_contributions=contributions[:5],  # Top 5
+                feature_name=primary_feature,
+                feature_value=primary_value,
+                baseline_value=primary_baseline,
             ))
             self.status = DeviceStatus.ANOMALY
 
-        # Check burst intensity
-        baseline_burst = self._baseline.get("burst_intensity", 0)
-        if (
-            features.burst_intensity > INITIAL_THRESHOLDS["burst_intensity"]
-            and features.burst_intensity > max(baseline_burst * 3, 20)
-        ):
-            events.append(DeviceEvent(
-                timestamp=now,
-                device_ip=self.ip,
-                event_type="anomaly",
-                severity="warning",
-                title=f"Burst pattern detected on .{self.ip.split('.')[-1]}",
-                description=(
-                    f"Detected {features.burst_frequency} bursts with max intensity "
-                    f"of {features.burst_intensity} packets in rapid succession "
-                    f"(baseline max: {int(baseline_burst)})."
-                ),
-                feature_name="burst_intensity",
-                feature_value=float(features.burst_intensity),
-                baseline_value=baseline_burst,
-            ))
-            if self.status != DeviceStatus.ANOMALY:
-                self.status = DeviceStatus.WARNING
-
-        # Check DNS query rate
-        baseline_dns = self._baseline.get("dns_query_rate", 0)
-        if (
-            features.dns_query_rate > INITIAL_THRESHOLDS["dns_query_rate"]
-            and features.dns_query_rate > max(baseline_dns * 3, 30)
-        ):
-            events.append(DeviceEvent(
-                timestamp=now,
-                device_ip=self.ip,
-                event_type="anomaly",
-                severity="warning",
-                title=f"High DNS activity from .{self.ip.split('.')[-1]}",
-                description=(
-                    f"DNS query rate: {features.dns_query_rate:.0f}/min "
-                    f"(baseline: {baseline_dns:.0f}/min). "
-                    f"This may indicate DNS tunneling or rapid domain lookups."
-                ),
-                feature_name="dns_query_rate",
-                feature_value=features.dns_query_rate,
-                baseline_value=baseline_dns,
-            ))
-
-        # Check TCP flag anomaly
-        if features.flag_anomaly_score > INITIAL_THRESHOLDS["flag_anomaly_score"]:
-            events.append(DeviceEvent(
-                timestamp=now,
-                device_ip=self.ip,
-                event_type="anomaly",
-                severity="warning",
-                title=f"Unusual TCP flags from .{self.ip.split('.')[-1]}",
-                description=(
-                    f"Rare TCP flag combinations detected in "
-                    f"{features.flag_anomaly_score * 100:.0f}% of TCP packets. "
-                    f"This may indicate port scanning or protocol manipulation."
-                ),
-                feature_name="flag_anomaly_score",
-                feature_value=features.flag_anomaly_score,
-                baseline_value=0.0,
-            ))
-
         # If no anomalies, set status back to normal (with hysteresis)
-        if not events and self._baseline_count > 10:
+        if not events and self._baseline_count > 25:
             self.status = DeviceStatus.NORMAL
 
         return events
@@ -257,6 +266,7 @@ class DeviceState:
             features=self.current_features,
             status=self.status,
             confidence=round(self.confidence, 1),
+            anomaly_score=round(self.anomaly_score, 3),
             feature_history=self.feature_history[-30:],  # Last 30 snapshots
         )
 
@@ -273,6 +283,8 @@ class DeviceStore:
         self._events: deque[DeviceEvent] = deque(maxlen=MAX_EVENTS)
         self._lock = threading.Lock()
         self._local_ip: Optional[str] = None
+        self._capture_is_running = False
+        self._capture_interface = ""
 
         # Global stats
         self._total_packets = 0
@@ -282,6 +294,11 @@ class DeviceStore:
     def set_local_ip(self, ip: str) -> None:
         """Set the local machine's IP for outbound ratio calculations."""
         self._local_ip = ip
+
+    def set_capture_status(self, is_running: bool, interface: Optional[str] = None) -> None:
+        """Expose real capture engine state in API snapshots."""
+        self._capture_is_running = is_running
+        self._capture_interface = interface or ""
 
     def ingest_packet(self, packet: ParsedPacket) -> None:
         """
@@ -298,8 +315,7 @@ class DeviceStore:
 
             # Update destination device
             dst_state = self._get_or_create_device(packet.dst_ip)
-            # We add a "received" reference but don't duplicate the packet
-            dst_state.last_seen = max(dst_state.last_seen, packet.timestamp)
+            dst_state.add_packet(packet)
 
             # Update network edge
             edge_key = self._edge_key(packet.src_ip, packet.dst_ip)
@@ -325,7 +341,10 @@ class DeviceStore:
                 if time.time() - device.last_seen > FEATURE_WINDOW * 2:
                     continue
 
-                device.compute_features()
+                updated = device.compute_features()
+                if not updated:
+                    continue
+
                 events = device.check_anomalies()
                 for event in events:
                     self._events.append(event)
@@ -334,7 +353,7 @@ class DeviceStore:
 
             # Generate learning events for new devices
             for device in self._devices.values():
-                if device._baseline_count == 5:
+                if device._baseline_count >= 5 and not device._learning_event_emitted:
                     event = DeviceEvent(
                         timestamp=time.time(),
                         device_ip=device.ip,
@@ -347,6 +366,7 @@ class DeviceStore:
                             f"Confidence: {device.confidence:.0f}%."
                         ),
                     )
+                    device._learning_event_emitted = True
                     self._events.append(event)
                     new_events.append(event)
 
@@ -380,7 +400,8 @@ class DeviceStore:
             )
 
             stats = CaptureStats(
-                is_running=True,
+                is_running=self._capture_is_running,
+                interface=self._capture_interface,
                 uptime_seconds=round(uptime, 1),
                 total_packets_captured=self._total_packets,
                 total_bytes_captured=self._total_bytes,
@@ -415,16 +436,21 @@ class DeviceStore:
                 return []
 
             packets = list(device.packets)[-limit:]
-            return [
-                {
-                    "t": p.timestamp,
-                    "size": p.size,
-                    "dst": p.dst_ip,
-                    "proto": p.protocol.value,
-                    "port": p.dst_port,
-                }
-                for p in packets
-            ]
+            timeline = []
+            for p in packets:
+                is_outbound = p.src_ip == ip
+                timeline.append(
+                    {
+                        "t": p.timestamp,
+                        "size": p.size,
+                        "dst": p.dst_ip,
+                        "peer": p.dst_ip if is_outbound else p.src_ip,
+                        "direction": "outbound" if is_outbound else "inbound",
+                        "proto": p.protocol.value,
+                        "port": p.dst_port if is_outbound else p.src_port,
+                    }
+                )
+            return timeline
 
     def get_events(self, limit: int = 50) -> list[DeviceEvent]:
         """Get recent events."""

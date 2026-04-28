@@ -67,8 +67,12 @@ export default function DeviceDetailPage() {
 
   const refreshData = async () => {
     setRefreshing(true);
-    const dev = await fetchDevice(ip);
+    const [dev, tl] = await Promise.all([
+      fetchDevice(ip),
+      fetchTimeline(ip, 300),
+    ]);
     if (dev) setDevice(dev);
+    if (tl) setTimeline(tl);
     setRefreshing(false);
   };
 
@@ -431,7 +435,8 @@ function generateExplanation(device: DeviceProfile | null): string {
 
 const styles: Record<string, React.CSSProperties> = {
   page: {
-    minHeight: "100vh",
+    height: "100vh",
+    overflowY: "auto",
     padding: "32px 48px",
     position: "relative",
     zIndex: 1,

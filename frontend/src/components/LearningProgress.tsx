@@ -1,128 +1,145 @@
 "use client";
 
+import { motion } from "framer-motion";
 import type { DeviceProfile } from "@/lib/types";
-import { Skeleton } from "./GlassCard";
 
 interface LearningProgressProps {
   devices: DeviceProfile[];
   loading?: boolean;
 }
 
-export default function LearningProgress({
-  devices,
-  loading = false,
-}: LearningProgressProps) {
+export default function LearningProgress({ devices, loading }: LearningProgressProps) {
   if (loading) {
     return (
-      <div style={styles.container}>
-        <div style={styles.header}>
-          <h3 className="title">Learning Progress</h3>
-        </div>
-        <div style={styles.list}>
-          {[...Array(4)].map((_, i) => (
-            <div key={i} style={styles.row}>
-              <Skeleton width="90px" height="13px" borderRadius="3px" />
-              <div style={{ flex: 1 }}>
-                <Skeleton width="100%" height="6px" borderRadius="3px" />
-              </div>
-              <Skeleton width="35px" height="13px" borderRadius="3px" />
-            </div>
-          ))}
-        </div>
+      <div style={styles.grid}>
+        {[...Array(3)].map((_, i) => (
+          <div key={i} style={styles.card}>
+            <div style={{ width: "60%", height: "16px", background: "#333", marginBottom: "8px", borderRadius: "2px" }} />
+            <div style={{ width: "40%", height: "12px", background: "#333", marginBottom: "12px", borderRadius: "2px" }} />
+            <div style={{ width: "100%", height: "4px", background: "#333", borderRadius: "2px" }} />
+          </div>
+        ))}
       </div>
     );
   }
 
-  // Show top devices sorted by most packets
-  const topDevices = [...devices]
-    .sort((a, b) => b.total_packets - a.total_packets)
-    .slice(0, 6);
+  // Sort by lowest confidence first to show learning devices
+  const sorted = [...devices].sort((a, b) => a.confidence - b.confidence).slice(0, 4);
 
   return (
-    <div style={styles.container}>
-      <div style={styles.header}>
-        <h3 className="title">Learning Progress</h3>
-        <span className="caption">{devices.length} devices</span>
-      </div>
+    <div style={styles.grid}>
+      {sorted.map((device) => {
+        const conf = Math.floor(device.confidence);
+        const isAnomaly = device.status === "anomaly";
+        const color = isAnomaly ? "var(--coral)" : "var(--cyan)";
+        const mlScore = device.anomaly_score ?? 0;
 
-      <div style={styles.list}>
-        {topDevices.map((device) => {
-          const confidence = device.confidence;
-          const barColor =
-            device.status === "anomaly"
-              ? "var(--coral)"
-              : device.status === "warning"
-              ? "var(--amber)"
-              : "var(--cyan)";
+        const statusLabel = isAnomaly
+          ? "Analyzing Threat"
+          : conf < 30
+          ? "Bootstrapping"
+          : conf < 80
+          ? "Learning"
+          : "Operational";
 
-          return (
-            <div key={device.ip} style={styles.row}>
-              <span className="mono" style={styles.ip}>
-                .{device.ip.split(".").pop()}
-              </span>
-
-              <div style={styles.barContainer}>
-                <div style={styles.barBg}>
-                  <div
-                    style={{
-                      ...styles.barFill,
-                      width: `${Math.min(confidence, 100)}%`,
-                      background: `linear-gradient(90deg, transparent 0%, ${barColor} 100%)`,
-                    }}
-                  />
-                </div>
-              </div>
-
-              <span
-                className="mono-sm"
-                style={{ color: "var(--text-tertiary)", width: "40px", textAlign: "right" }}
-              >
-                {confidence.toFixed(0)}%
-              </span>
+        return (
+          <div key={device.ip} style={{
+            ...styles.card,
+            borderColor: isAnomaly ? "rgba(248,113,113,0.3)" : "#2A2A2A",
+          }}>
+            <div style={styles.header}>
+              <span style={styles.deviceName}>{device.ip}</span>
+              <span style={{ fontSize: "10px", color, fontWeight: 600 }}>{conf}%</span>
             </div>
-          );
-        })}
-      </div>
+
+            <div style={styles.statusRow}>
+              <span style={styles.statusText}>{statusLabel}</span>
+              {mlScore > 0.01 && (
+                <span style={{
+                  ...styles.mlBadge,
+                  background: mlScore > 0.7 ? "rgba(248,113,113,0.15)" : "rgba(0,229,255,0.1)",
+                  color: mlScore > 0.7 ? "#F87171" : "#00E5FF",
+                }}>
+                  ML: {(mlScore * 100).toFixed(0)}%
+                </span>
+              )}
+            </div>
+
+            <div style={styles.barBg}>
+              <motion.div
+                initial={{ width: 0 }}
+                animate={{ width: `${conf}%` }}
+                transition={{ duration: 1, ease: "easeOut" }}
+                style={{ ...styles.barFill, background: color }}
+              />
+            </div>
+          </div>
+        );
+      })}
+
+      {devices.length === 0 && (
+        <p style={{ fontSize: "12px", color: "#555" }}>No active intelligence streams.</p>
+      )}
     </div>
   );
 }
 
 const styles: Record<string, React.CSSProperties> = {
-  container: {},
-  header: {
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: "16px",
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+    gap: "12px",
+    width: "100%",
   },
-  list: {
+  card: {
+    background: "#1A1A1A",
+    borderRadius: "8px",
+    padding: "14px 16px",
+    border: "1px solid #2A2A2A",
     display: "flex",
     flexDirection: "column",
-    gap: "10px",
+    transition: "border-color 0.3s ease",
   },
-  row: {
+  header: {
     display: "flex",
+    justifyContent: "space-between",
     alignItems: "center",
-    gap: "12px",
+    marginBottom: "4px",
   },
-  ip: {
-    width: "36px",
-    flexShrink: 0,
-    color: "var(--text-secondary)",
+  deviceName: {
     fontSize: "12px",
+    fontWeight: 600,
+    color: "#D4D4D4",
+    fontFamily: "var(--font-mono)",
   },
-  barContainer: {
-    flex: 1,
+  statusRow: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    marginBottom: "10px",
+  },
+  statusText: {
+    fontSize: "10px",
+    color: "#666",
+    textTransform: "uppercase" as const,
+    letterSpacing: "0.04em",
+  },
+  mlBadge: {
+    fontSize: "9px",
+    fontFamily: "var(--font-mono)",
+    fontWeight: 600,
+    padding: "2px 6px",
+    borderRadius: "3px",
   },
   barBg: {
-    height: "4px",
+    width: "100%",
+    height: "3px",
+    background: "#2A2A2A",
     borderRadius: "2px",
-    background: "rgba(255, 255, 255, 0.04)",
     overflow: "hidden",
   },
   barFill: {
     height: "100%",
     borderRadius: "2px",
-    transition: "width 0.6s cubic-bezier(0.4, 0, 0.2, 1)",
   },
 };

@@ -2,179 +2,175 @@
 
 import { motion, AnimatePresence } from "framer-motion";
 import type { DeviceEvent } from "@/lib/types";
-import { formatTimestamp, severityToColor, colorToCSSVar } from "@/lib/utils";
-import { ThoughtStreamSkeleton } from "./GlassCard";
 
 interface ThoughtStreamProps {
   events: DeviceEvent[];
   loading?: boolean;
 }
 
-export default function ThoughtStream({ events, loading = false }: ThoughtStreamProps) {
+const SEVERITY_ICONS: Record<string, string> = {
+  critical: "🔴",
+  warning: "🟡",
+  info: "🟢",
+};
+
+const SEVERITY_LABELS: Record<string, string> = {
+  critical: "THREAT_ENGINE",
+  warning: "SECURITY_OPS",
+  info: "NEURAL_NET",
+};
+
+export default function ThoughtStream({ events, loading }: ThoughtStreamProps) {
   if (loading) {
     return (
       <div style={styles.container}>
-        <div style={styles.header}>
-          <h3 className="title">AI Insights</h3>
-          <div className="status-dot" style={{ background: "var(--text-ghost)" }} />
-        </div>
-        <ThoughtStreamSkeleton />
+        {[...Array(4)].map((_, i) => (
+          <div key={i} style={{ ...styles.eventCard, opacity: 0.5 }}>
+            <div style={{ width: "16px", height: "16px", background: "#333", borderRadius: "50%" }} />
+            <div style={{ flex: 1, display: "flex", flexDirection: "column", gap: "8px" }}>
+              <div style={{ width: "100%", height: "14px", background: "#333", borderRadius: "4px" }} />
+              <div style={{ width: "60%", height: "14px", background: "#333", borderRadius: "4px" }} />
+            </div>
+          </div>
+        ))}
       </div>
     );
   }
 
-  const sortedEvents = [...events].sort((a, b) => b.timestamp - a.timestamp);
-
   return (
     <div style={styles.container}>
-      {/* Header */}
-      <div style={styles.header}>
-        <h3 className="title">AI Insights</h3>
-        <div style={styles.liveIndicator}>
-          <div
-            className="status-dot"
+      <AnimatePresence>
+        {events.map((event) => (
+          <motion.div
+            key={event.id}
+            initial={{ opacity: 0, x: 20, scale: 0.95 }}
+            animate={{ opacity: 1, x: 0, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.9 }}
+            transition={{ type: "spring", stiffness: 400, damping: 30 }}
             style={{
-              background: "var(--cyan)",
-              animation: "pulse-cyan 2s ease-in-out infinite",
+              ...styles.eventCard,
+              borderLeft: event.severity === "critical"
+                ? "3px solid var(--coral)"
+                : event.severity === "warning"
+                ? "3px solid #FBBF24"
+                : "3px solid var(--mint)",
             }}
-          />
-          <span className="mono-sm">LIVE</span>
-        </div>
-      </div>
-
-      {/* Timeline */}
-      <div style={styles.timeline}>
-        {/* Vertical line */}
-        <div style={styles.timelineLine} />
-
-        <AnimatePresence mode="popLayout">
-          {sortedEvents.length === 0 ? (
-            <div style={styles.emptyState}>
-              <span className="body-sm" style={{ color: "var(--text-ghost)" }}>
-                Observing network patterns...
-              </span>
+          >
+            <div style={styles.iconWrapper}>
+              <span style={{ fontSize: "12px" }}>{SEVERITY_ICONS[event.severity] ?? "🟢"}</span>
             </div>
-          ) : (
-            sortedEvents.map((event, i) => {
-              const color = severityToColor(event.severity);
-              return (
-                <motion.div
-                  key={`${event.timestamp}-${event.device_ip}-${i}`}
-                  initial={{ opacity: 0, y: -8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, height: 0 }}
-                  transition={{ duration: 0.3, delay: i * 0.05 }}
-                  style={styles.eventRow}
-                >
-                  {/* Dot */}
-                  <div style={{ paddingTop: "4px", flexShrink: 0 }}>
-                    <div
+
+            <div style={styles.content}>
+              {/* Human-language explanation (Phase 3) — primary display */}
+              <p style={styles.explanation}>
+                {event.explanation || event.description}
+              </p>
+
+              {/* Feature contribution chips */}
+              {event.feature_contributions && event.feature_contributions.length > 0 && (
+                <div style={styles.chipRow}>
+                  {event.feature_contributions.slice(0, 3).map((c) => (
+                    <span
+                      key={c.feature}
                       style={{
-                        width: 8,
-                        height: 8,
-                        borderRadius: "50%",
-                        background: colorToCSSVar(color),
-                        boxShadow: event.severity !== "info"
-                          ? `0 0 8px ${colorToCSSVar(color)}`
-                          : "none",
-                      }}
-                    />
-                  </div>
-
-                  {/* Content */}
-                  <div style={styles.eventContent}>
-                    {/* Left accent bar for anomalies */}
-                    {event.severity !== "info" && (
-                      <div
-                        style={{
-                          position: "absolute",
-                          left: 0,
-                          top: 0,
-                          bottom: 0,
-                          width: "2px",
-                          borderRadius: "1px",
-                          background: colorToCSSVar(color),
-                          opacity: 0.4,
-                        }}
-                      />
-                    )}
-
-                    <span className="mono-sm" style={{ color: "var(--text-ghost)" }}>
-                      {formatTimestamp(event.timestamp)}
-                      {" // "}
-                      {event.event_type.toUpperCase()}
-                    </span>
-
-                    <p
-                      className="body-sm"
-                      style={{
-                        marginTop: "4px",
-                        color: event.severity === "critical"
-                          ? "var(--text-primary)"
-                          : "var(--text-secondary)",
+                        ...styles.chip,
+                        background: c.deviation_pct > 0
+                          ? "rgba(248,113,113,0.12)"
+                          : "rgba(52,211,153,0.12)",
+                        color: c.deviation_pct > 0 ? "#F87171" : "#34D399",
                       }}
                     >
-                      {event.description}
-                    </p>
-                  </div>
-                </motion.div>
-              );
-            })
-          )}
-        </AnimatePresence>
-      </div>
+                      {c.label} {c.deviation_pct > 0 ? "↑" : "↓"}{Math.abs(c.deviation_pct).toFixed(0)}%
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              {/* Timestamp + source label */}
+              <div style={styles.metaRow}>
+                <span className="mono-sm" style={{ color: "#555" }}>
+                  {new Date(event.timestamp * 1000).toLocaleTimeString([], {
+                    hour12: false,
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    second: "2-digit",
+                  })}
+                </span>
+                <span style={{ color: "#333" }}>//</span>
+                <span className="mono-sm" style={{ color: "#555", textTransform: "uppercase" }}>
+                  {SEVERITY_LABELS[event.severity] ?? "NEURAL_NET"}
+                </span>
+              </div>
+            </div>
+          </motion.div>
+        ))}
+      </AnimatePresence>
+
+      {events.length === 0 && (
+        <div style={{ padding: "32px", textAlign: "center" }}>
+          <p style={{ fontSize: "12px", color: "#555" }}>Awaiting neural patterns...</p>
+          <div style={styles.pulseRing} />
+        </div>
+      )}
     </div>
   );
 }
 
 const styles: Record<string, React.CSSProperties> = {
   container: {
-    height: "100%",
     display: "flex",
     flexDirection: "column",
-    overflow: "hidden",
+    gap: "10px",
   },
-  header: {
+  eventCard: {
+    background: "#1E1E1E",
+    borderRadius: "8px",
+    padding: "14px 16px",
     display: "flex",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: "20px",
+    alignItems: "flex-start",
+    gap: "12px",
+    transition: "background 0.2s ease",
+  },
+  iconWrapper: {
+    marginTop: "2px",
     flexShrink: 0,
   },
-  liveIndicator: {
+  content: {
+    flex: 1,
+    minWidth: 0,
+  },
+  explanation: {
+    fontSize: "12.5px",
+    color: "#D4D4D4",
+    lineHeight: 1.6,
+    marginBottom: "8px",
+    letterSpacing: "0.01em",
+  },
+  chipRow: {
     display: "flex",
-    alignItems: "center",
     gap: "6px",
+    flexWrap: "wrap" as const,
+    marginBottom: "8px",
   },
-  timeline: {
-    position: "relative",
-    flex: 1,
-    overflowY: "auto",
-    paddingRight: "4px",
+  chip: {
+    fontSize: "10px",
+    fontFamily: "var(--font-mono)",
+    fontWeight: 500,
+    padding: "2px 8px",
+    borderRadius: "4px",
+    whiteSpace: "nowrap" as const,
   },
-  timelineLine: {
-    position: "absolute",
-    left: "3.5px",
-    top: 0,
-    bottom: 0,
-    width: "1px",
-    background: "rgba(255, 255, 255, 0.06)",
-  },
-  eventRow: {
+  metaRow: {
     display: "flex",
-    gap: "12px",
-    marginBottom: "16px",
-    position: "relative",
-  },
-  eventContent: {
-    position: "relative",
-    paddingLeft: "8px",
-    flex: 1,
-  },
-  emptyState: {
-    display: "flex",
+    gap: "6px",
     alignItems: "center",
-    justifyContent: "center",
-    padding: "40px 0",
+  },
+  pulseRing: {
+    width: "8px",
+    height: "8px",
+    borderRadius: "50%",
+    background: "var(--cyan)",
+    margin: "16px auto 0",
+    animation: "pulse-glow 2s ease-in-out infinite",
   },
 };
